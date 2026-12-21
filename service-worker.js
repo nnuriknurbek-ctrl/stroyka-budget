@@ -1,6 +1,6 @@
 // Service Worker: кэширует оболочку приложения для работы без интернета.
 // При изменении файлов увеличьте номер версии — пользователи получат обновление.
-const VERSION = 'stroyka-budget-v1.0.0';
+const VERSION = 'stroyka-budget-v1.1.0';
 const ASSETS = [
   './',
   './index.html',
@@ -23,6 +23,7 @@ const ASSETS = [
   './js/views/more.js',
   './js/views/operation.js',
   './js/views/lock.js',
+  './js/views/objects.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

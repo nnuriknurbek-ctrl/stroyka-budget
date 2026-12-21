@@ -1,6 +1,6 @@
 // Повторяющиеся элементы разметки.
 import { esc, money, humanDate, timeOf } from './utils.js';
-import { categoryById, opTitle, opSubtitle } from './data.js';
+import { categoryById, opTitle, opSubtitle, isAllObjects, objectById } from './data.js';
 import { icon } from './ui.js';
 
 export function catBadge(cat, size = '') {
@@ -15,7 +15,8 @@ export function opIcon(o) {
 export function opRow(o, { showDate = false, thumbs = {} } = {}) {
   const amt = o.type === 'income' ? `+${money(o.amount)}` : `−${money(o.amount)}`;
   const t = thumbs[o.id];
-  const meta = showDate ? humanDate(o.date) : timeOf(o.createdAt);
+  let meta = showDate ? humanDate(o.date) : timeOf(o.createdAt);
+  if (isAllObjects()) meta = (objectById(o.objectId)?.name || '') + ' · ' + meta;
   return `<button class="op-row" data-op="${esc(o.id)}">
     ${opIcon(o)}
     <span class="op-main">

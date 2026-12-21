@@ -1,5 +1,6 @@
 // Главная: баланс, итоги, график, последние операции.
-import { state, totals, opsInRange } from '../data.js';
+import { state, totals, opsInRange, currentObject, objectTotals, isAllObjects } from '../data.js';
+import { openObjects, objectThumb } from './objects.js';
 import { esc, money, eachDay, toISODate, fromISODate, MONTHS_SHORT , capitalize } from '../utils.js';
 import { icon, emptyState } from '../ui.js';
 import { fitNumbers } from '../ui.js';
@@ -65,7 +66,8 @@ function chartData(mode) {
 
 export function renderHome(root) {
   const t = totals();
-  const obj = state.settings.objectName;
+  const obj = currentObject();
+  const many = state.objects.length > 1;
   const recent = state.operations.slice(0, 6);
   const cd = chartData(chartMode);
   const lastBackup = state.settings.lastBackupAt || 0;
@@ -80,10 +82,10 @@ export function renderHome(root) {
     <button class="icon-btn glass hero-gear" data-go="more" aria-label="Настройки">${icon('more')}</button>
     <div class="hero-brand">
       ${HELMET}
-      <div><h1>Стройка<br>Бюджет</h1><p>${esc(obj || 'Контроль расходов и доходов')}</p></div>
+      <div><h1>Стройка<br>Бюджет</h1><button class="obj-switch" data-objects>${icon('building')}<span>${esc(obj.name)}</span>${icon('chevron', 'chev-down')}</button></div>
     </div>
     <div class="balance-card">
-      <div class="balance-label">Общий баланс</div>
+      <div class="balance-label">${isAllObjects() ? 'Общий баланс всех объектов' : 'Баланс объекта'}</div>
       <div class="balance-value ${t.balance < 0 ? 'neg' : ''}" data-count="${t.balance}">${esc(money(t.balance))}</div>
       <div class="balance-foot">
         <span>В этом месяце: <b class="pos">+${esc(money(mt.income))}</b> · <b class="neg">−${esc(money(mt.expense))}</b></span>
@@ -126,6 +128,14 @@ export function renderHome(root) {
       ${icon('chevron')}
     </button>` : ''}
 
+    ${isAllObjects() ? `<section class="section">
+      <div class="section-head"><h3>По объектам</h3></div>
+      <div class="menu-list card">${state.objects.map((o) => { const ot = objectTotals(o.id); return `
+        <button class="menu-item obj-row" data-obj="${esc(o.id)}">${objectThumb(o, 'sm')}
+          <span><b>${esc(o.name)}</b><small><span class="pos">+${esc(money(ot.income))}</span> · <span class="neg">−${esc(money(ot.expense))}</span></small></span>
+          <em class="${ot.balance < 0 ? 'neg' : ''}">${esc(money(ot.balance))}</em></button>`; }).join('')}</div>
+    </section>` : ''}
+
     <section class="section">
       <div class="section-head"><h3>Последние операции</h3>${recent.length ? `<button class="link" data-go="history">Все</button>` : ''}</div>
       ${recent.length
@@ -135,6 +145,12 @@ export function renderHome(root) {
   </div>`;
 
   root.querySelector('[data-add]').addEventListener('click', () => app.addOperation());
+  root.querySelector('[data-objects]').addEventListener('click', openObjects);
+  root.querySelectorAll('[data-obj]').forEach((b) => b.addEventListener('click', async () => {
+    const { switchObject } = await import('../data.js');
+    await switchObject(b.dataset.obj);
+    app.refresh();
+  }));
   root.querySelectorAll('[data-hist]').forEach((b) => b.addEventListener('click', () => app.go('history', { type: b.dataset.hist })));
   root.querySelector('[data-chart]').addEventListener('click', (e) => {
     const b = e.target.closest('button');

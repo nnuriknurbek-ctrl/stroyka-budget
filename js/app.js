@@ -1,12 +1,12 @@
 // Точка входа: загрузка данных, PIN-код, навигация между разделами.
 import { openDB, clearAll } from './db.js';
-import { state, loadAll } from './data.js';
+import { state, loadAll, currentObject } from './data.js';
 import { setCurrency, revokeAllPhotoURLs } from './utils.js';
 import { icon, closeAllSheets, toast, confirmDialog, fitNumbers } from './ui.js';
 import { hasPin, setPin, verifyPin } from './security.js';
 
 export const app = {
-  version: '1.0.0',
+  version: '1.1.0',
   current: 'home',
   params: {},
   locked: false,
@@ -96,7 +96,7 @@ async function lock() {
   const { pinScreen } = await import('./views/lock.js');
   await pinScreen({
     limitAttempts: true,
-    steps: [{ title: 'Введите PIN-код', sub: state.settings.objectName || 'Стройка Бюджет', check: async (pin) => (await verifyPin(pin)) || 'Неверный PIN-код' }],
+    steps: [{ title: 'Введите PIN-код', sub: currentObject().name, check: async (pin) => (await verifyPin(pin)) || 'Неверный PIN-код' }],
     onForgot: async (finish) => {
       const yes = await confirmDialog({
         title: 'Забыли PIN-код?',

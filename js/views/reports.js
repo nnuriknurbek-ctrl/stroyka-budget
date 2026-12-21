@@ -1,5 +1,5 @@
 // Отчёты за день / неделю / месяц / год / всё время с диаграммами и экспортом.
-import { state, totals, opsInRange, byCategory, categoryById, opTitle, opSubtitle } from '../data.js';
+import { state, totals, opsInRange, byCategory, categoryById, opTitle, opSubtitle, currentObject, isAllObjects, objectById } from '../data.js';
 import { esc, money, periodRange, eachDay, fromISODate, MONTHS_SHORT, WEEKDAYS_SHORT, capitalize, saveFile, shortDate, fileStamp, getCurrency, formatNumber } from '../utils.js';
 import { icon, openSheet, toast, emptyState } from '../ui.js';
 import { fitNumbers } from '../ui.js';
@@ -67,7 +67,7 @@ export function renderReports(root) {
       ${segmented('kind', [['day', 'День'], ['week', 'Неделя'], ['month', 'Месяц'], ['year', 'Год'], ['all', 'Всё']], rs.kind)}
       ${rs.kind !== 'all' ? `<div class="period-nav">
         <button class="icon-btn round" data-shift="-1" aria-label="Назад">${icon('left')}</button>
-        <h2>${esc(range.label)}</h2>
+        <h2>${esc(range.label)}<small class="period-obj">${esc(currentObject().name)}</small></h2>
         <button class="icon-btn round" data-shift="1" aria-label="Вперёд" ${rs.offset >= 0 ? 'disabled' : ''}>${icon('right')}</button>
       </div>` : `<div class="period-nav"><h2>За всё время</h2></div>`}
 
@@ -160,12 +160,12 @@ async function exportPDF() {
   toast('Готовим PDF…');
   try {
     const blob = await buildReportPDF({
-      objectName: state.settings.objectName || 'Финансовый отчёт по объекту',
+      objectName: currentObject().name,
       periodLabel: range.label,
       income: t.income, expense: t.expense, balance: t.balance,
       categories: cats.map((c) => ({ name: c.cat.name, color: c.cat.color, value: c.value })),
       operations: [...ops].reverse().map((o) => ({
-        date: o.date, type: o.type, amount: o.amount, title: opTitle(o), sub: opSubtitle(o),
+        date: o.date, type: o.type, amount: o.amount, title: opTitle(o), sub: (isAllObjects() ? (objectById(o.objectId)?.name || '') + ' · ' : '') + opSubtitle(o),
         category: o.type === 'income' ? (o.method || 'Поступление') : categoryById(o.categoryId).name,
       })),
     });
@@ -183,13 +183,14 @@ async function exportCSV() {
   const num = (c) => formatNumber(c, { decimals: 2 }).replace(/\s/g, '');
   const rows = [
     ['Стройка Бюджет — отчёт', range.label],
-    ['Объект', state.settings.objectName || ''],
+    ['Объект', currentObject().name],
     ['Всего поступлений', num(t.income), cur],
     ['Всего расходов', num(t.expense), cur],
     ['Остаток', num(t.balance), cur],
     [],
-    ['Дата', 'Тип', 'От кого / Кому', 'На что', 'Категория', 'Способ получения', `Сумма (${cur})`, 'Комментарий', 'Фото'],
+    [...(isAllObjects() ? ['Объект'] : []), 'Дата', 'Тип', 'От кого / Кому', 'На что', 'Категория', 'Способ получения', `Сумма (${cur})`, 'Комментарий', 'Фото'],
     ...[...ops].reverse().map((o) => [
+      ...(isAllObjects() ? [objectById(o.objectId)?.name || ''] : []),
       shortDate(o.date), o.type === 'income' ? 'Поступление' : 'Расход', o.party || '', o.purpose || '',
       o.type === 'expense' ? categoryById(o.categoryId).name : '', o.method || '',
       (o.type === 'income' ? '' : '-') + num(o.amount), o.comment || '', (o.photoIds || []).length,

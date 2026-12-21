@@ -23,7 +23,10 @@ export const CATEGORY_COLORS = ['#EF4444', '#F97316', '#F59E0B', '#EAB308', '#16
 export const CATEGORY_ICONS = ['🧱', '⚡', '💧', '🔧', '👷', '🚚', '🚜', '🍲', '🏠', '🛠️', '🧤', '📦', '🪵', '🪟', '🚪', '🎨', '🔩', '🪜', '⛽', '📄', '🧰', '🏗️', '💡', '🧹'];
 
 export const state = {
-  operations: [],
+  all: [],        // все операции всех объектов
+  operations: [], // операции текущего объекта (или всех — в режиме «Все объекты»)
+  objects: [],
+  currentObjectId: '',
   categories: [],
   settings: {},
 };
@@ -36,14 +39,83 @@ export async function loadAll() {
     await db.setSetting('categoriesSeeded', true);
   }
   state.categories = cats.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  state.operations = await db.getAll('operations');
-  sortOps();
+  state.all = await db.getAll('operations');
   const all = await db.getAll('settings');
   state.settings = Object.fromEntries(all.map((x) => [x.key, x.value]));
+  await migrateObjects();
+  sortOps();
+}
+
+/** Переход на несколько объектов: создаёт первый объект из старых настроек и привязывает к нему операции. */
+async function migrateObjects() {
+  let objects = Array.isArray(state.settings.objects) ? state.settings.objects : [];
+  let changed = false;
+  if (!objects.length) {
+    objects = [{
+      id: 'obj-main',
+      name: state.settings.objectName || 'Мой объект',
+      desc: state.settings.objectDesc || '',
+      photo: state.settings.objectPhoto || null,
+      createdAt: Date.now(),
+    }];
+    changed = true;
+  }
+  const ids = new Set(objects.map((o) => o.id));
+  const orphans = state.all.filter((o) => !o.objectId || !ids.has(o.objectId));
+  for (const o of orphans) {
+    o.objectId = objects[0].id;
+    await db.put('operations', o);
+  }
+  state.objects = objects;
+  if (changed) await setSetting('objects', objects);
+  let cur = state.settings.currentObjectId;
+  if (cur !== 'all' && !ids.has(cur)) { cur = objects[0].id; }
+  state.currentObjectId = cur;
 }
 
 function sortOps() {
-  state.operations.sort((a, b) => (b.date.localeCompare(a.date)) || (b.createdAt - a.createdAt));
+  state.all.sort((a, b) => (b.date.localeCompare(a.date)) || (b.createdAt - a.createdAt));
+  state.operations = state.currentObjectId === 'all' ? [...state.all] : state.all.filter((o) => o.objectId === state.currentObjectId);
+}
+
+export const isAllObjects = () => state.currentObjectId === 'all' && state.objects.length > 1;
+export const objectById = (id) => state.objects.find((o) => o.id === id) || state.objects[0];
+/** Текущий объект; в режиме «Все объекты» — сводная запись. */
+export function currentObject() {
+  if (state.currentObjectId === 'all') return { id: 'all', name: 'Все объекты', desc: `${state.objects.length} объекта(ов)`, photo: null };
+  return objectById(state.currentObjectId);
+}
+export function defaultObjectId() {
+  return state.currentObjectId === 'all' ? state.objects[0].id : state.currentObjectId;
+}
+
+export async function switchObject(id) {
+  state.currentObjectId = id;
+  await setSetting('currentObjectId', id);
+  sortOps();
+}
+
+export async function saveObject(obj) {
+  const rec = { ...obj };
+  if (!rec.id) { rec.id = 'obj-' + uid(); rec.createdAt = Date.now(); }
+  const i = state.objects.findIndex((o) => o.id === rec.id);
+  if (i >= 0) state.objects[i] = rec; else state.objects.push(rec);
+  await setSetting('objects', state.objects);
+  return rec;
+}
+
+/** Удаляет объект вместе со всеми его операциями и фото. */
+export async function deleteObject(id) {
+  for (const o of state.all.filter((x) => x.objectId === id)) await db.deleteOperation(o.id);
+  state.all = state.all.filter((x) => x.objectId !== id);
+  state.objects = state.objects.filter((o) => o.id !== id);
+  await setSetting('objects', state.objects);
+  if (state.currentObjectId === id) await switchObject(state.objects[0].id);
+  else sortOps();
+}
+
+export function objectTotals(id) {
+  return totals(state.all.filter((o) => o.objectId === id));
 }
 
 export const categoryById = (id) =>
@@ -81,19 +153,20 @@ export function opSubtitle(o) {
 export async function saveOperation(op, newPhotos, removedIds) {
   const now = Date.now();
   const isNew = !op.id;
-  const rec = { ...op, id: op.id || uid(), updatedAt: now, createdAt: op.createdAt || now };
+  const rec = { ...op, id: op.id || uid(), updatedAt: now, createdAt: op.createdAt || now, objectId: op.objectId || defaultObjectId() };
   const photos = (newPhotos || []).map((p) => ({ ...p, opId: rec.id }));
   rec.photoIds = [...(rec.photoIds || []).filter((id) => !(removedIds || []).includes(id)), ...photos.map((p) => p.id)];
   await db.saveOperationWithPhotos(rec, photos, removedIds || []);
-  if (isNew) state.operations.push(rec);
-  else state.operations = state.operations.map((o) => (o.id === rec.id ? rec : o));
+  if (isNew) state.all.push(rec);
+  else state.all = state.all.map((o) => (o.id === rec.id ? rec : o));
   sortOps();
   return rec;
 }
 
 export async function removeOperation(id) {
   await db.deleteOperation(id);
-  state.operations = state.operations.filter((o) => o.id !== id);
+  state.all = state.all.filter((o) => o.id !== id);
+  sortOps();
 }
 
 export async function saveCategory(cat) {
@@ -107,7 +180,7 @@ export async function saveCategory(cat) {
 
 export async function deleteCategory(id, moveTo) {
   // Операции удаляемой категории переносятся в выбранную (по умолчанию — «Прочие расходы»)
-  const affected = state.operations.filter((o) => o.categoryId === id);
+  const affected = state.all.filter((o) => o.categoryId === id);
   for (const o of affected) {
     const rec = { ...o, categoryId: moveTo, updatedAt: Date.now() };
     await db.put('operations', rec);

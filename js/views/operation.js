@@ -1,5 +1,5 @@
 // Форма добавления/редактирования операции и карточка операции.
-import { state, INCOME_METHODS, categoryById, saveOperation, removeOperation, photosForOp, opTitle } from '../data.js';
+import { state, INCOME_METHODS, categoryById, saveOperation, removeOperation, photosForOp, opTitle, defaultObjectId, objectById } from '../data.js';
 import { esc, money, today, parseAmount, formatAmountInput, formatNumber, fullDate, processPhoto, photoURL, revokePhotoURLs, uid, getCurrency, haptic, timeOf } from '../utils.js';
 import { icon, openSheet, toast, confirmDialog, openViewer, fitNumbers } from '../ui.js';
 import { catBadge, segmented } from '../components.js';
@@ -7,7 +7,7 @@ import { app } from '../app.js';
 
 function uniqueValues(field, type) {
   const seen = new Map();
-  for (const o of state.operations) {
+  for (const o of state.all) {
     if (type && o.type !== type) continue;
     const v = (o[field] || '').trim();
     if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v);
@@ -27,6 +27,7 @@ export async function openOperationForm(op = {}) {
     method: op.method || INCOME_METHODS[0],
     date: op.date || today(),
     comment: op.comment || '',
+    objectId: op.objectId || defaultObjectId(),
   };
   const existingPhotos = editing ? await photosForOp(op) : [];
   const newPhotos = []; // { id, type, data, thumb, w, h, createdAt, previewUrl }
@@ -48,7 +49,7 @@ export async function openOperationForm(op = {}) {
 
   const readDraft = () => {
     const f = new FormData(form);
-    for (const k of ['party', 'purpose', 'amount', 'categoryId', 'method', 'date', 'comment']) if (f.has(k)) draft[k] = f.get(k);
+    for (const k of ['party', 'purpose', 'amount', 'categoryId', 'method', 'date', 'comment', 'objectId']) if (f.has(k)) draft[k] = f.get(k);
   };
 
   const photosHtml = () => {
@@ -66,6 +67,10 @@ export async function openOperationForm(op = {}) {
     const parties = uniqueValues('party', draft.type);
     const purposes = uniqueValues('purpose', 'expense');
     fields.innerHTML = `
+      ${state.objects.length > 1 ? `<div class="field">
+        <span class="field-label">Объект</span>
+        <div class="chips">${state.objects.map((ob) => `<label class="chip chip-obj"><input type="radio" name="objectId" value="${esc(ob.id)}" ${ob.id === draft.objectId ? 'checked' : ''}><span>${icon('building', 'ic-xs')} ${esc(ob.name)}</span></label>`).join('')}</div>
+      </div>` : ''}
       <label class="field">
         <span class="field-label">${isIncome ? 'От кого получены деньги' : 'Кому переданы деньги'}</span>
         <span class="input-wrap">${icon('user')}<input name="party" list="dl-party" value="${esc(draft.party)}" placeholder="${isIncome ? 'Например, Заказчик Иванов' : 'Например, ООО «СтройМир»'}" enterkeyhint="next" maxlength="120"></span>
@@ -214,6 +219,7 @@ export async function openOperationForm(op = {}) {
         amount,
         date: draft.date,
         comment: draft.comment.trim(),
+        objectId: draft.objectId || defaultObjectId(),
       };
       if (draft.type === 'income') { rec.method = draft.method; delete rec.categoryId; delete rec.purpose; }
       else { rec.categoryId = draft.categoryId; rec.purpose = draft.purpose.trim(); delete rec.method; }
@@ -234,7 +240,7 @@ export async function openOperationForm(op = {}) {
 
 /** Карточка операции с фото, редактированием и удалением. */
 export async function openOperationDetail(id) {
-  const o = state.operations.find((x) => x.id === id);
+  const o = state.all.find((x) => x.id === id);
   if (!o) { toast('Операция не найдена', 'err'); return; }
   const photos = await photosForOp(o);
   const isIncome = o.type === 'income';
@@ -244,6 +250,7 @@ export async function openOperationDetail(id) {
     !isIncome && ['На что', o.purpose],
     !isIncome && ['Категория', `${cat.icon} ${cat.name}`],
     isIncome && ['Способ получения', o.method],
+    state.objects.length > 1 && ['Объект', objectById(o.objectId)?.name],
     ['Дата', fullDate(o.date)],
     ['Комментарий', o.comment],
     ['Добавлено', new Date(o.createdAt).toLocaleDateString('ru-RU') + ' в ' + timeOf(o.createdAt)],

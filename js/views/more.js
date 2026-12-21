@@ -1,8 +1,10 @@
 // «Ещё»: объект, категории, безопасность, резервные копии, оформление.
 import { state, saveCategory, deleteCategory, setSetting, CATEGORY_COLORS, CATEGORY_ICONS, categoryById } from '../data.js';
-import { esc, setCurrency, processPhoto } from '../utils.js';
+import { esc, setCurrency } from '../utils.js';
 import { icon, openSheet, toast, confirmDialog } from '../ui.js';
 import { pageHeader, catBadge } from '../components.js';
+import { openObjects, objectThumb } from './objects.js';
+import { currentObject } from '../data.js';
 import { exportBackup, readBackup, restoreBackup } from '../backup.js';
 import { verifyPin, setPin } from '../security.js';
 import { pinScreen } from './lock.js';
@@ -24,13 +26,12 @@ export async function renderMore(root) {
   const s = state.settings;
   const autoLock = s.autoLock ?? 60;
   const theme = s.theme || 'light';
-  const objPhoto = s.objectPhoto ? URL.createObjectURL(new Blob([s.objectPhoto], { type: 'image/jpeg' })) : '';
   root.innerHTML = `
     ${pageHeader('Настройки')}
     <div class="page-pad more">
       <button class="object-card card" data-a="object">
-        <span class="obj-photo">${objPhoto ? `<img src="${objPhoto}" alt="">` : icon('building')}</span>
-        <span class="obj-text"><b>${esc(s.objectName || 'Мой объект')}</b><small>${esc(s.objectDesc || 'Нажмите, чтобы указать название стройки')}</small></span>
+        ${objectThumb(currentObject())}
+        <span class="obj-text"><b>${esc(currentObject().name)}</b><small>${esc(state.objects.length > 1 ? `Объектов: ${state.objects.length} · нажмите, чтобы переключить` : (currentObject().desc || 'Нажмите, чтобы изменить или добавить объект'))}</small></span>
         ${icon('chevron', 'chev')}
       </button>
 
@@ -67,7 +68,7 @@ export async function renderMore(root) {
   storageInfo(root);
   root.querySelector('.more').addEventListener('click', (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
-    const map = { object: editObject, categories: manageCategories, currency: pickCurrency, pin: changePin, autolock: pickAutolock, backup: doBackup, restore: doRestore, theme: pickTheme, about, lock: () => app.lock(), wipe };
+    const map = { object: openObjects, categories: manageCategories, currency: pickCurrency, pin: changePin, autolock: pickAutolock, backup: doBackup, restore: doRestore, theme: pickTheme, about, lock: () => app.lock(), wipe };
     if (map[a]) map[a](root);
   });
 }
@@ -76,7 +77,7 @@ async function storageInfo(root) {
   const el = root.querySelector('.storage-info');
   const photos = await db.getAll('photos');
   const bytes = photos.reduce((s, p) => s + (p.data?.byteLength || 0) + (p.thumb?.byteLength || 0), 0);
-  let txt = `${state.operations.length} ${plural(state.operations.length, 'операция', 'операции', 'операций')} · ${photos.length} фото (${fmtBytes(bytes)})`;
+  let txt = `${state.all.length} ${plural(state.all.length, 'операция', 'операции', 'операций')} · ${photos.length} фото (${fmtBytes(bytes)})`;
   if (navigator.storage && navigator.storage.persisted) {
     const p = await navigator.storage.persisted().catch(() => false);
     txt += p ? ' · защищено от очистки' : '';
@@ -116,54 +117,12 @@ function pickTheme() {
   });
 }
 
-function editObject(root) {
-  const s = state.settings;
-  let photo = s.objectPhoto || null;
-  const sheet = openSheet({
-    title: 'Мой объект',
-    body: `<form class="op-form">
-      <div class="obj-photo-edit">${photo ? `<img src="${URL.createObjectURL(new Blob([photo], { type: 'image/jpeg' }))}" alt="">` : icon('building')}</div>
-      <div class="chips center"><button type="button" class="chip-btn" data-ph>${icon('camera')} Фото объекта</button>${photo ? '<button type="button" class="chip-btn" data-rm>Убрать фото</button>' : ''}</div>
-      <label class="field"><span class="field-label">Название</span><span class="input-wrap">${icon('building')}<input name="name" value="${esc(s.objectName || '')}" placeholder="Например, Дом в Подмосковье" maxlength="80"></span></label>
-      <label class="field"><span class="field-label">Описание</span><span class="input-wrap">${icon('note')}<input name="desc" value="${esc(s.objectDesc || '')}" placeholder="Стройка частного дома" maxlength="120"></span></label>
-      <button class="btn btn-primary btn-block btn-lg" type="submit">Сохранить</button>
-    </form>`,
-  });
-  const form = sheet.el.querySelector('form');
-  form.addEventListener('click', (e) => {
-    if (e.target.closest('[data-rm]')) { photo = null; form.querySelector('.obj-photo-edit').innerHTML = icon('building'); e.target.closest('[data-rm]').remove(); }
-    if (e.target.closest('[data-ph]')) {
-      const input = document.createElement('input');
-      input.type = 'file'; input.accept = 'image/*';
-      app.suspendLock(true);
-      input.onchange = async () => {
-        app.suspendLock(false);
-        const f = input.files[0];
-        if (!f) return;
-        const p = await processPhoto(f);
-        photo = p.thumb;
-        form.querySelector('.obj-photo-edit').innerHTML = `<img src="${URL.createObjectURL(new Blob([photo], { type: 'image/jpeg' }))}" alt="">`;
-      };
-      input.click();
-    }
-  });
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    await setSetting('objectName', form.name.value.trim());
-    await setSetting('objectDesc', form.desc.value.trim());
-    await setSetting('objectPhoto', photo);
-    sheet.close();
-    toast('Сохранено', 'ok');
-    app.refresh();
-  });
-}
-
 function manageCategories() {
   const sheet = openSheet({ title: 'Категории расходов', full: true, body: '<div class="cats-manage"></div>' });
   const box = sheet.el.querySelector('.cats-manage');
   const draw = () => {
     const counts = new Map();
-    for (const o of state.operations) if (o.type === 'expense') counts.set(o.categoryId, (counts.get(o.categoryId) || 0) + 1);
+    for (const o of state.all) if (o.type === 'expense') counts.set(o.categoryId, (counts.get(o.categoryId) || 0) + 1);
     box.innerHTML = `<div class="menu-list card">${state.categories.map((c) => `
       <button class="menu-item" data-id="${esc(c.id)}">${catBadge(c, 'sm')}<span><b>${esc(c.name)}</b>${counts.get(c.id) ? `<small>${counts.get(c.id)} ${plural(counts.get(c.id), 'операция', 'операции', 'операций')}</small>` : ''}</span>${icon('chevron')}</button>`).join('')}
     </div>
@@ -199,7 +158,7 @@ function editCategory(cat, onDone) {
     if (col) { c.color = col.dataset.color; form.querySelectorAll('[data-color]').forEach((b) => b.classList.toggle('on', b === col)); preview(); }
     if (e.target.closest('[data-del]')) {
       if (state.categories.length <= 1) { toast('Нужна хотя бы одна категория', 'err'); return; }
-      const count = state.operations.filter((o) => o.categoryId === cat.id).length;
+      const count = state.all.filter((o) => o.categoryId === cat.id).length;
       const others = state.categories.filter((x) => x.id !== cat.id);
       const fallback = others.find((x) => x.id === 'c-other') || others[others.length - 1];
       const yes = await confirmDialog({
@@ -247,7 +206,7 @@ async function doBackup(root) {
     title: 'Резервная копия',
     body: `<div class="backup-info">
       <div class="big-ic blue">${icon('cloud')}</div>
-      <p>В файл попадут все <b>${state.operations.length}</b> ${plural(state.operations.length, 'операция', 'операции', 'операций')}, <b>${photos.length}</b> фото чеков, категории и настройки. PIN-код в копию не записывается.</p>
+      <p>В файл попадут все объекты (${state.objects.length}), <b>${state.all.length}</b> ${plural(state.all.length, 'операция', 'операции', 'операций')}, <b>${photos.length}</b> фото чеков, категории и настройки. PIN-код в копию не записывается.</p>
       <p class="muted small">На iPhone откроется меню «Поделиться»: выберите «Сохранить в Файлы» (iCloud Drive) или отправьте файл себе в мессенджер.</p>
       <button class="btn btn-primary btn-block btn-lg" data-go>${icon('share')} Создать и сохранить копию</button>
     </div>`,
@@ -282,7 +241,7 @@ function doRestore() {
     const sm = parsed.summary;
     const yes = await confirmDialog({
       title: 'Перезаписать данные?',
-      text: `Все текущие данные на этом устройстве (${state.operations.length} ${plural(state.operations.length, 'операция', 'операции', 'операций')}) будут заменены содержимым копии от ${sm.exportedAt ? new Date(sm.exportedAt).toLocaleString('ru-RU') : '—'}: ${sm.operations} ${plural(sm.operations, 'операция', 'операции', 'операций')}, ${sm.photos} фото. Отменить это действие нельзя.`,
+      text: `Все текущие данные на этом устройстве (${state.all.length} ${plural(state.all.length, 'операция', 'операции', 'операций')}) будут заменены содержимым копии от ${sm.exportedAt ? new Date(sm.exportedAt).toLocaleString('ru-RU') : '—'}: ${sm.operations} ${plural(sm.operations, 'операция', 'операции', 'операций')}, ${sm.photos} фото. Отменить это действие нельзя.`,
       ok: 'Восстановить', danger: true,
     });
     if (!yes) return;
